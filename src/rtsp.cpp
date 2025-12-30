@@ -1181,9 +1181,15 @@ namespace rtsp_stream {
       BOOST_LOG(info) << "Control-only session detected: client ["sv << session.client_name << "] will only provide input control"sv;
     }
 
+    // 检测是否仅音频会话（只有 audio 和 control 流被设置，没有 video）
+    session.audio_only = session.setup_audio && session.setup_control && !session.setup_video;
+    if (session.audio_only) {
+      BOOST_LOG(info) << "Audio-only session detected: client ["sv << session.client_name << "] will only stream audio without video"sv;
+    }
+
     // Check that any required encryption is enabled
-    // 对于仅控制流会话，跳过视频/音频加密检查
-    if (!session.control_only) {
+    // 对于仅控制流会话和仅音频会话，跳过视频加密检查
+    if (!session.control_only && !session.audio_only) {
       auto encryption_mode = net::encryption_mode_for_address(sock.remote_endpoint().address());
       if (encryption_mode == config::ENCRYPTION_MODE_MANDATORY &&
           (config.encryptionFlagsEnabled & (SS_ENC_VIDEO | SS_ENC_AUDIO)) != (SS_ENC_VIDEO | SS_ENC_AUDIO)) {

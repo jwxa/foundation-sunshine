@@ -54,6 +54,7 @@ namespace rtsp_stream {
     bool setup_control { false };
     bool setup_mic { false };
     bool control_only { false };
+    bool audio_only { false };
   };
 
   void

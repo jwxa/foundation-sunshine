@@ -471,6 +471,9 @@ namespace stream {
 
     // 标识这是仅控制流会话（只作为输入设备，不传输视频/音频）
     bool control_only { false };
+    
+    // 标识这是仅音频会话（只传输音频和控制，不传输视频）
+    bool audio_only { false };
   };
 
   /**
@@ -2353,10 +2356,16 @@ namespace stream {
         task_pool.cancel(force_kill);
       });
 
-      // 仅控制流会话没有视频/音频线程
-      if (!session.control_only) {
+      // 仅控制流会话和仅音频会话没有视频线程
+      // 仅音频会话有音频线程
+      if (!session.control_only && !session.audio_only) {
         BOOST_LOG(debug) << "Waiting for video to end..."sv;
         session.videoThread.join();
+        BOOST_LOG(debug) << "Waiting for audio to end..."sv;
+        session.audioThread.join();
+      }
+      else if (session.audio_only) {
+        BOOST_LOG(debug) << "Audio-only session: skipping video thread join"sv;
         BOOST_LOG(debug) << "Waiting for audio to end..."sv;
         session.audioThread.join();
       }
@@ -2370,13 +2379,14 @@ namespace stream {
       input::reset(session.input);
 
       // 对于仅控制流会话，只减少总会话计数，不调用 streaming_will_stop
+      // 对于仅音频会话，视为非控制流会话，需要调用 streaming_will_stop
       // 只有当所有非控制流会话都结束时才调用 streaming_will_stop
       if (session.control_only) {
         --running_sessions;
         BOOST_LOG(debug) << "Control-only session ended (remaining sessions: "sv << running_sessions.load() << ")"sv;
       }
       else {
-        // 非仅控制流会话：减少两个计数器
+        // 非仅控制流会话（包括仅音频会话）：减少两个计数器
         --running_sessions;
         // If this is the last non-control-only session, invoke the platform callbacks
         if (--running_non_control_only_sessions == 0) {
@@ -2437,6 +2447,9 @@ namespace stream {
       if (session.control_only) {
         BOOST_LOG(info) << "Starting control-only session from ["sv << addr_string << "] - will only handle input control"sv;
       }
+      else if (session.audio_only) {
+        BOOST_LOG(info) << "Starting audio-only session from ["sv << addr_string << "] - will stream audio without video"sv;
+      }
       else {
         BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
       }
@@ -2457,9 +2470,14 @@ namespace stream {
       session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
 
       // 仅控制流会话不启动视频/音频线程
-      if (!session.control_only) {
+      // 仅音频会话只启动音频线程，不启动视频线程
+      if (!session.control_only && !session.audio_only) {
         session.audioThread = std::thread { audioThread, &session };
         session.videoThread = std::thread { videoThread, &session };
+      }
+      else if (session.audio_only) {
+        BOOST_LOG(debug) << "Audio-only session: starting audio thread only"sv;
+        session.audioThread = std::thread { audioThread, &session };
       }
       else {
         BOOST_LOG(debug) << "Control-only session: skipping video and audio thread creation"sv;
@@ -2468,6 +2486,7 @@ namespace stream {
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
 
       // 仅控制流会话不触发 streaming_will_start 回调，因为它们不传输视频/音频
+      // 仅音频会话视为非控制流会话，需要触发 streaming_will_start 回调
       // 但它们仍然需要被计入 running_sessions，以便正确管理会话
       if (session.control_only) {
         // 仅控制流会话：只增加总会话计数，不调用平台回调
@@ -2475,7 +2494,7 @@ namespace stream {
         BOOST_LOG(debug) << "Control-only session started (total sessions: "sv << running_sessions.load() << ")"sv;
       }
       else {
-        // 非仅控制流会话：增加两个计数器
+        // 非仅控制流会话（包括仅音频会话）：增加两个计数器
         ++running_sessions;
         // If this is the first non-control-only session, invoke the platform callbacks
         if (++running_non_control_only_sessions == 1) {
@@ -2647,6 +2666,7 @@ namespace stream {
       session->audio.enable_mic = launch_session.enable_mic;
 
       session->control_only = launch_session.control_only;
+      session->audio_only = launch_session.audio_only;
 
       session->control.peer = nullptr;
       session->state.store(state_e::STOPPED, std::memory_order_relaxed);
